@@ -53,7 +53,7 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 28. 作为 runner 主人，我希望额外文件夹只扩大可写范围、不改变相对路径基准，以便行为可预测。
 29. 作为 runner 主人，我希望用 `project list` 查看所有 project 及其文件夹。
 30. 作为 runner 主人，我希望用 `project remove <name>`（别名 `rm`）删除 project，用 `project rename <name> <new_name>` 改名。
-31. 作为 runner 主人，我希望直接运行 `telehand-runner` 就能在交互式菜单里完成注册、运行和 project 管理（选择已有 project 而不必手打名称，输入文件夹时可用 Tab 补全），以便不必记命令；子命令仍保留给脚本使用。
+31. 作为 runner 主人，我希望直接运行 `telehand-runner` 就能在交互式菜单里完成注册、运行和 project 管理（选择已有 project 而不必手打名称，输入文件夹时可用 Tab 补全；一级菜单里可一键把当前文件夹添加为 project，名称默认取文件夹名、只在撞名时才要求输入），以便不必记命令；子命令仍保留给脚本使用。
 32. 作为 runner 主人，我希望修改 project 配置后运行中的 `run` 立即生效、无需重启，以便 agent 马上能用上新的 project。
 33. 作为 runner 主人，我希望 project 配置和访问权限判断都在 runner 本地完成，以便即使 server 被攻破，攻击者也无法写入我未授权的目录。
 
@@ -150,7 +150,7 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 ### CLI
 
 - server：在终端里不带子命令运行时进入交互式菜单（启动、创建 / 查看 / 删除 key；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`serve`（监听地址、数据目录）、`key create [--name]`（别名 `new`、`add`）、`key list`、`key remove <key>`（别名 `rm`）。
-- runner：在终端里不带子命令运行时进入交互式菜单（注册、运行、项目管理；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`register <server_url> <key>`、`run`、`project add <dir> [--name <name>]`、`project folder add <name> <dir>`、`project list`、`project rename <name> <new_name>`、`project remove <name>`（别名 `rm`）。
+- runner：在终端里不带子命令运行时进入交互式菜单（注册、运行、把当前文件夹添加为项目（当前文件夹已是某个项目的主文件夹时不显示）、项目管理；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`register <server_url> <key>`、`run`、`project add <dir> [--name <name>]`、`project folder add <name> <dir>`、`project list`、`project rename <name> <new_name>`、`project remove <name>`（别名 `rm`）。
 - MCP 地址由注册时的 server_url 拼接 `/mcp/<key>` 得到。
 
 ## Testing Decisions

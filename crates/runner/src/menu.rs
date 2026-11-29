@@ -21,10 +21,12 @@ pub async fn run(path: &Path) -> anyhow::Result<()> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum MainChoice {
     Register,
     Run,
+    /// Add the current folder (its canonical path) as a project.
+    AddCurrent(String),
     Projects,
     Exit,
 }
@@ -34,6 +36,7 @@ impl fmt::Display for MainChoice {
         f.write_str(match self {
             Self::Register => "Register with a server",
             Self::Run => "Run",
+            Self::AddCurrent(dir) => return write!(f, "Add this folder as a project ({dir})"),
             Self::Projects => "Manage projects",
             Self::Exit => "Exit",
         })
@@ -49,12 +52,11 @@ async fn main_menu(path: &Path) -> anyhow::Result<()> {
         } else {
             ("Telehand runner (not registered)".to_string(), 0)
         };
-        let choices = vec![
-            MainChoice::Register,
-            MainChoice::Run,
-            MainChoice::Projects,
-            MainChoice::Exit,
-        ];
+        let mut choices = vec![MainChoice::Register, MainChoice::Run];
+        if let Some(dir) = current_folder(&config) {
+            choices.push(MainChoice::AddCurrent(dir));
+        }
+        choices.extend([MainChoice::Projects, MainChoice::Exit]);
         let choice = Select::new(&title, choices)
             .with_starting_cursor(start)
             .with_help_message("↑↓ to move, Enter to choose, Esc to quit")
@@ -62,6 +64,7 @@ async fn main_menu(path: &Path) -> anyhow::Result<()> {
         let result = match answer(choice)? {
             Some(MainChoice::Register) => register(config, path).await,
             Some(MainChoice::Run) => run_runner(config, path).await,
+            Some(MainChoice::AddCurrent(dir)) => add_current(config, path, &dir),
             Some(MainChoice::Projects) => projects_menu(path),
             Some(MainChoice::Exit) | None => return Ok(()),
         };
@@ -95,6 +98,32 @@ async fn run_runner(config: RunnerConfig, path: &Path) -> anyhow::Result<()> {
     crate::run(config, path).await?;
     println!("Runner stopped.");
     Ok(())
+}
+
+/// The current folder, unless it already is a project's main folder.
+fn current_folder(config: &RunnerConfig) -> Option<String> {
+    let dir = config::canonical_dir(&std::env::current_dir().ok()?).ok()?;
+    let taken = config.projects.iter().any(|p| p.main_folder == dir);
+    (!taken).then_some(dir)
+}
+
+/// Adds `dir` named after the folder, asking for a name only when that one
+/// is taken or the folder has none (a drive root).
+fn add_current(mut config: RunnerConfig, path: &Path, dir: &str) -> anyhow::Result<()> {
+    let folder_name = folder_name(dir);
+    let name = if folder_name.is_empty() {
+        println!("This folder has no name to use.");
+        ask_name(&config, &folder_name, None)?
+    } else if config.check_new_name(&folder_name).is_err() {
+        println!("A project named {folder_name} already exists.");
+        ask_name(&config, &folder_name, None)?
+    } else {
+        Some(folder_name)
+    };
+    let Some(name) = name else {
+        return Ok(());
+    };
+    crate::add_project(&mut config, path, Path::new(dir), Some(&name))
 }
 
 #[derive(Clone, Copy)]
@@ -157,11 +186,7 @@ fn add_project(config: &mut RunnerConfig, path: &Path) -> anyhow::Result<()> {
     let Some(dir) = ask_folder("Main folder:")? else {
         return Ok(());
     };
-    let folder_name = Path::new(&dir)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let Some(name) = ask_name(config, &folder_name, None)? else {
+    let Some(name) = ask_name(config, &folder_name(&dir), None)? else {
         return Ok(());
     };
     crate::add_project(config, path, Path::new(&dir), Some(&name))
@@ -268,6 +293,14 @@ fn ask_folder(message: &str) -> anyhow::Result<Option<String>> {
         Some(input) => Ok(Some(config::canonical_dir(&folder_path(&input))?)),
         None => Ok(None),
     }
+}
+
+/// The last part of `dir`, or "" for a drive root.
+fn folder_name(dir: &str) -> String {
+    Path::new(dir)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Typed or pasted paths; Windows' "Copy as path" adds quotes.
