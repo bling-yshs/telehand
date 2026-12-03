@@ -90,7 +90,14 @@ async fn tools_that_work_in_a_project_require_the_argument() {
         let schema = serde_json::Value::Object((*tool.input_schema).clone());
         let required = schema["required"].as_array().cloned().unwrap_or_default();
         let takes_project = required.contains(&json!("project"));
-        let expected = !["list_project", "bash_result", "bash_kill"].contains(&&*tool.name);
+        let expected = ![
+            "list_project",
+            "bash_result",
+            "bash_kill",
+            "mcp_list",
+            "mcp_call",
+        ]
+        .contains(&&*tool.name);
         assert_eq!(takes_project, expected, "{}: {schema}", tool.name);
         if expected {
             assert!(schema["properties"]["project"].is_object(), "{schema}");

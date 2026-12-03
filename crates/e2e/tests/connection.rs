@@ -15,7 +15,7 @@ async fn every_tool_fails_fast_after_the_runner_disconnects() {
     client.wait_offline().await;
 
     let tools = client.tool_names().await;
-    assert_eq!(tools.len(), 9, "{tools:?}");
+    assert_eq!(tools.len(), 11, "{tools:?}");
 
     for (tool, args) in [
         ("list_project", json!({})),
@@ -30,6 +30,8 @@ async fn every_tool_fails_fast_after_the_runner_disconnects() {
         ("bash_kill", json!({"task_id": "bash-1"})),
         ("grep", json!({"pattern": "x"})),
         ("find", json!({"pattern": "*.rs"})),
+        ("mcp_list", json!({})),
+        ("mcp_call", json!({"server": "s", "tool": "t"})),
     ] {
         let started = Instant::now();
         let error = client.err(tool, args).await;
