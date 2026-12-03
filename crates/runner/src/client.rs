@@ -10,6 +10,7 @@ use std::{
 use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use telehand_mcp_proxy::McpProxy;
 use telehand_proto::{
     CLOSE_INVALID_KEY, CLOSE_REPLACED, IDLE_TIMEOUT, RunnerMessage, ServerMessage, ToolOutput,
     tool_defs,
@@ -57,13 +58,39 @@ pub async fn run(
     shutdown: CancellationToken,
     on_connected: impl Fn(&str),
 ) -> anyhow::Result<RunExit> {
-    let server_url = config.borrow().server_url.clone();
+    run_with_claude_config(
+        config,
+        shutdown,
+        on_connected,
+        telehand_mcp_proxy::default_path(),
+    )
+    .await
+}
+
+/// [`run`], proxying the MCP servers of the Claude Code config at
+/// `claude_config` (`None`: no config can be located) instead of the
+/// default `~/.claude.json`.
+pub async fn run_with_claude_config(
+    config: watch::Receiver<RunnerConfig>,
+    shutdown: CancellationToken,
+    on_connected: impl Fn(&str),
+    claude_config: Option<PathBuf>,
+) -> anyhow::Result<RunExit> {
+    let (server_url, key) = {
+        let config = config.borrow();
+        (config.server_url.clone(), config.key.clone())
+    };
     let ws_url = telehand_proto::ws_url(&server_url).map_err(anyhow::Error::msg)?;
+    // Shared by every connection: servers keep running across reconnects.
+    let mcp = McpProxy::new(
+        claude_config,
+        Some(telehand_proto::mcp_url(&server_url, &key)),
+    );
     let mut backoff = INITIAL_BACKOFF;
     loop {
         let mut connected = false;
         let result = tokio::select! {
-            result = session(&config, &ws_url, &shutdown, &on_connected, &mut connected) => result,
+            result = session(&config, &ws_url, &shutdown, &on_connected, &mut connected, &mcp) => result,
             _ = shutdown.cancelled() => return Ok(RunExit::Shutdown),
         };
         match result {
@@ -205,6 +232,7 @@ async fn session(
     shutdown: &CancellationToken,
     on_connected: &impl Fn(&str),
     connected: &mut bool,
+    mcp: &McpProxy,
 ) -> anyhow::Result<SessionEnd> {
     let (socket, _) = tokio_tungstenite::connect_async(ws_url)
         .await
@@ -302,14 +330,18 @@ async fn session(
                             let cancel = CancellationToken::new();
                             in_flight.lock().unwrap().insert(id, cancel.clone());
                             let in_flight = in_flight.clone();
+                            let mcp = mcp.clone();
                             tokio::spawn(async move {
                                 // Bash may run for long; show it right away.
                                 if tool == tool_defs::BASH {
                                     log.started();
                                 }
                                 let started = Instant::now();
-                                let output =
-                                    telehand_tools::execute(project.as_ref(), &tool, args, &cancel).await;
+                                let output = if tool == tool_defs::MCP_LIST || tool == tool_defs::MCP_CALL {
+                                    mcp.execute(&tool, args, &cancel).await
+                                } else {
+                                    telehand_tools::execute(project.as_ref(), &tool, args, &cancel).await
+                                };
                                 in_flight.lock().unwrap().remove(&id);
                                 log.finished(&output, &cancel, started.elapsed());
                                 let _ = out_tx.send(RunnerMessage::Response { id, output });

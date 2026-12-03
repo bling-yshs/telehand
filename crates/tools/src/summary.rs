@@ -29,6 +29,12 @@ pub fn request(tool: &str, args: &Value) -> String {
             (Some(pattern), Some(path)) => format!("{pattern} in {path}"),
             (pattern, _) => pattern.unwrap_or("").to_string(),
         },
+        tool_defs::MCP_LIST => arg("server").unwrap_or("").to_string(),
+        tool_defs::MCP_CALL => format!(
+            "{}/{}",
+            arg("server").unwrap_or(""),
+            arg("tool").unwrap_or("")
+        ),
         _ => String::new(),
     };
     truncate(&summary)

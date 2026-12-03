@@ -95,6 +95,28 @@ impl Env {
         }
     }
 
+    /// Start a runner with a fixed config whose MCP proxy reads Claude Code's
+    /// config from `claude_config`.
+    pub fn start_runner_with_claude_config(
+        &self,
+        config: RunnerConfig,
+        claude_config: &Path,
+    ) -> Runner {
+        let (_, config) = tokio::sync::watch::channel(config);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(telehand_runner::run_with_claude_config(
+            config,
+            shutdown.clone(),
+            |_| {},
+            Some(claude_config.to_path_buf()),
+        ));
+        Runner {
+            shutdown,
+            task,
+            _watcher: None,
+        }
+    }
+
     /// Save `config` to `path` and start a runner that watches the file, as
     /// `telehand-runner run` does.
     pub fn start_runner_watching(&self, path: &Path, config: RunnerConfig) -> Runner {
@@ -173,7 +195,13 @@ pub struct Client {
 }
 
 /// Tools that take no `project` argument.
-const TOOLS_WITHOUT_PROJECT: [&str; 3] = ["list_project", "bash_result", "bash_kill"];
+const TOOLS_WITHOUT_PROJECT: [&str; 5] = [
+    "list_project",
+    "bash_result",
+    "bash_kill",
+    "mcp_list",
+    "mcp_call",
+];
 
 impl Client {
     /// Connect with the stateless MCP protocol (2026-07-28), like current

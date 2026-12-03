@@ -17,6 +17,14 @@ pub const BASH_RESULT: &str = "bash_result";
 pub const BASH_KILL: &str = "bash_kill";
 pub const GREP: &str = "grep";
 pub const FIND: &str = "find";
+pub const MCP_LIST: &str = "mcp_list";
+pub const MCP_CALL: &str = "mcp_call";
+
+/// Runner tools that take no `project` argument: those about commands that
+/// already run, and those of the MCP servers configured on the runner.
+pub fn takes_no_project(tool: &str) -> bool {
+    matches!(tool, BASH_RESULT | BASH_KILL | MCP_LIST | MCP_CALL)
+}
 
 /// How long `bash` and `bash_result` wait for a command by default before
 /// returning while it keeps running.
@@ -40,6 +48,10 @@ const GREP_DESCRIPTION: &str = "Search file contents for a pattern. Returns matc
 const FIND_DESCRIPTION: &str = "Search for files by glob pattern. Returns matching file paths relative to the search directory. Respects .gitignore. Output is truncated to 1000 results or 50KB (whichever is hit first).";
 
 const BASH_KILL_DESCRIPTION: &str = "Stop a running bash command by its task ID, killing it and every process it started, and return its output.";
+
+const MCP_LIST_DESCRIPTION: &str = "List the MCP servers configured in Claude Code (user scope) on the runner machine. Without `server`, lists each server's name, transport and status without starting any. With `server`, starts that server if needed and lists its tools with their descriptions and input schemas. Call the tools with mcp_call. Only text results are supported.";
+
+const MCP_CALL_DESCRIPTION: &str = "Call a tool of an MCP server configured in Claude Code (user scope) on the runner machine; see mcp_list for the servers, their tools and the tools' input schemas. Returns the tool's text output; images, audio and binary resources are replaced by a one-line placeholder.";
 
 /// The tools that run on the runner, in the context of a project.
 pub fn runner_tools() -> Vec<ToolDef> {
@@ -207,6 +219,42 @@ pub fn runner_tools() -> Vec<ToolDef> {
                     }
                 },
                 "required": ["pattern"]
+            }),
+        },
+        ToolDef {
+            name: MCP_LIST,
+            description: MCP_LIST_DESCRIPTION,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "server": {
+                        "type": "string",
+                        "description": "Name of the MCP server whose tools to list (optional; omit to list the servers)"
+                    }
+                },
+                "required": []
+            }),
+        },
+        ToolDef {
+            name: MCP_CALL,
+            description: MCP_CALL_DESCRIPTION,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "server": {
+                        "type": "string",
+                        "description": "Name of the MCP server (see mcp_list)"
+                    },
+                    "tool": {
+                        "type": "string",
+                        "description": "Name of the tool to call"
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "Arguments of the tool, matching its input schema (optional, default {})"
+                    }
+                },
+                "required": ["server", "tool"]
             }),
         },
     ]

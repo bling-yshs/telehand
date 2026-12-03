@@ -59,7 +59,7 @@ fn tools() -> Vec<Tool> {
     )];
     tools.extend(tool_defs::runner_tools().into_iter().map(|def| {
         let mut input_schema = def.input_schema;
-        if !is_task_tool(def.name) {
+        if !tool_defs::takes_no_project(def.name) {
             add_project_arg(&mut input_schema);
         }
         Tool::new(def.name, def.description, schema(input_schema))
@@ -133,11 +133,6 @@ fn response_timeout(tool: &str, args: &Value) -> Duration {
         .unwrap_or(TOOL_TIMEOUT)
 }
 
-/// Tools about commands that already run, which take no project.
-fn is_task_tool(tool: &str) -> bool {
-    tool == tool_defs::BASH_RESULT || tool == tool_defs::BASH_KILL
-}
-
 fn available(projects: &[ProjectInfo]) -> String {
     if projects.is_empty() {
         return "(none)".to_string();
@@ -191,7 +186,7 @@ impl McpHandler {
         let project = args
             .as_object_mut()
             .and_then(|args| args.remove(PROJECT_ARG));
-        let project = if is_task_tool(tool) {
+        let project = if tool_defs::takes_no_project(tool) {
             String::new()
         } else {
             let Some(name) = project.as_ref().and_then(Value::as_str) else {
