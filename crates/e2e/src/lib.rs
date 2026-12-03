@@ -25,6 +25,12 @@ use tokio_util::sync::CancellationToken;
 
 pub use serde_json::json;
 
+/// reqwest is built without a default TLS crypto provider (the runner uses
+/// ring), so one must be installed before any HTTP client is built.
+fn install_tls() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub struct Env {
     pub tmp: TempDir,
     pub data_dir: PathBuf,
@@ -36,6 +42,7 @@ pub struct Env {
 impl Env {
     /// Start a server with one key.
     pub async fn start() -> Env {
+        install_tls();
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().join("data");
         let key = telehand_server::keys::create_in_file(&data_dir, None).unwrap();
@@ -207,6 +214,7 @@ impl Client {
     /// Connect with the stateless MCP protocol (2026-07-28), like current
     /// Claude Code: no `initialize`, no session.
     pub async fn connect(url: &str) -> Client {
+        install_tls();
         let transport = StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(url.to_string()),
         );
@@ -301,6 +309,7 @@ impl Client {
 
 /// HTTP status of an MCP `initialize` POST to `url`.
 pub async fn mcp_status(url: &str) -> u16 {
+    install_tls();
     reqwest::Client::new()
         .post(url)
         .header("content-type", "application/json")
