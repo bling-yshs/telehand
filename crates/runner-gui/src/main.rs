@@ -188,8 +188,8 @@ fn build_ui() -> anyhow::Result<Ui> {
         });
     });
 
-    window.on_start(|| app().runner.start());
-    window.on_stop(stop_runner);
+    window.on_start_runner(|| app().runner.start());
+    window.on_stop_runner(stop_runner);
 
     window.on_browse_project_folder(|| {
         pick_folder(|ui, folder| ui.window.set_new_project_folder(folder.into()))

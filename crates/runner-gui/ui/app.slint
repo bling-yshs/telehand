@@ -185,8 +185,8 @@ export component AppWindow inherits Window {
     in property <bool> running;
     in property <bool> registered;
     in property <string> mcp-url;
-    callback start();
-    callback stop();
+    callback start-runner();
+    callback stop-runner();
 
     // A message for the last action; cleared with its close button.
     in-out property <string> notice;
@@ -253,9 +253,9 @@ export component AppWindow inherits Window {
                 enabled: root.registered;
                 clicked => {
                     if root.running {
-                        root.stop();
+                        root.stop-runner();
                     } else {
-                        root.start();
+                        root.start-runner();
                     }
                 }
             }
