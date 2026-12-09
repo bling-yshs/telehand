@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use clap::{CommandFactory, Parser, Subcommand};
-use telehand_runner::{RunExit, RunnerConfig, config};
+use telehand_runner::{RunExit, RunStatus, RunnerConfig, config};
 use tokio_util::sync::CancellationToken;
 
 mod menu;
@@ -63,6 +63,9 @@ enum ProjectCommand {
 enum FolderCommand {
     /// Add an extra folder to a project.
     Add { name: String, dir: PathBuf },
+    /// Remove an extra folder from a project; the folder stays on disk.
+    #[command(visible_alias = "rm")]
+    Remove { name: String, dir: PathBuf },
 }
 
 #[tokio::main]
@@ -108,9 +111,12 @@ async fn main() -> anyhow::Result<()> {
             ProjectCommand::Rename { name, new_name } => {
                 rename_project(&mut config, &path, &name, &new_name)?
             }
-            ProjectCommand::Folder {
-                command: FolderCommand::Add { name, dir },
-            } => add_folder(&mut config, &path, &name, &dir)?,
+            ProjectCommand::Folder { command } => match command {
+                FolderCommand::Add { name, dir } => add_folder(&mut config, &path, &name, &dir)?,
+                FolderCommand::Remove { name, dir } => {
+                    remove_folder(&mut config, &path, &name, &dir.to_string_lossy())?
+                }
+            },
             ProjectCommand::List => {
                 if config.projects.is_empty() {
                     println!(
@@ -167,8 +173,10 @@ async fn run(config: RunnerConfig, path: &Path) -> anyhow::Result<()> {
             (tokio::sync::watch::channel(config).1, None)
         }
     };
-    let exit = telehand_runner::run(config, shutdown, |url| {
-        println!("Connected. MCP URL for agents: {url}");
+    let exit = telehand_runner::run(config, shutdown, |status| {
+        if let RunStatus::Connected { mcp_url } = status {
+            println!("Connected. MCP URL for agents: {mcp_url}");
+        }
     })
     .await;
     // The menu may run the runner again.
@@ -217,6 +225,18 @@ fn add_folder(config: &mut RunnerConfig, path: &Path, name: &str, dir: &Path) ->
         project.extra_folders.last().expect("just added"),
         project.name
     );
+    Ok(())
+}
+
+fn remove_folder(
+    config: &mut RunnerConfig,
+    path: &Path,
+    name: &str,
+    folder: &str,
+) -> anyhow::Result<()> {
+    let removed = config.remove_folder(name, folder)?;
+    config.save(path)?;
+    println!("Removed folder {removed} from project {name}.");
     Ok(())
 }
 

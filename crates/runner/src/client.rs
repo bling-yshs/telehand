@@ -36,6 +36,17 @@ pub enum RunExit {
     Shutdown,
 }
 
+/// The state of the connection, reported as it changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunStatus {
+    /// Connecting to the server.
+    Connecting,
+    /// Connected; agents reach the runner at this MCP URL.
+    Connected { mcp_url: String },
+    /// The connection dropped or could not be made; trying again after `delay`.
+    Reconnecting { delay: Duration },
+}
+
 /// How a single connection ended.
 enum SessionEnd {
     Exit(RunExit),
@@ -52,16 +63,16 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// with exponential backoff when the connection drops.
 /// `config` may change while running (see [`crate::watch_config`]); its new
 /// projects are sent to the server.
-/// `on_connected` is called with the MCP URL each time a connection is established.
+/// `on_status` is called each time the connection's state changes.
 pub async fn run(
     config: watch::Receiver<RunnerConfig>,
     shutdown: CancellationToken,
-    on_connected: impl Fn(&str),
+    on_status: impl Fn(RunStatus),
 ) -> anyhow::Result<RunExit> {
     run_with_claude_config(
         config,
         shutdown,
-        on_connected,
+        on_status,
         telehand_mcp_proxy::default_path(),
     )
     .await
@@ -73,7 +84,7 @@ pub async fn run(
 pub async fn run_with_claude_config(
     config: watch::Receiver<RunnerConfig>,
     shutdown: CancellationToken,
-    on_connected: impl Fn(&str),
+    on_status: impl Fn(RunStatus),
     claude_config: Option<PathBuf>,
 ) -> anyhow::Result<RunExit> {
     let (server_url, key) = {
@@ -89,8 +100,9 @@ pub async fn run_with_claude_config(
     let mut backoff = INITIAL_BACKOFF;
     loop {
         let mut connected = false;
+        on_status(RunStatus::Connecting);
         let result = tokio::select! {
-            result = session(&config, &ws_url, &shutdown, &on_connected, &mut connected, &mcp) => result,
+            result = session(&config, &ws_url, &shutdown, &on_status, &mut connected, &mcp) => result,
             _ = shutdown.cancelled() => return Ok(RunExit::Shutdown),
         };
         match result {
@@ -102,6 +114,7 @@ pub async fn run_with_claude_config(
             backoff = INITIAL_BACKOFF;
         }
         tracing::info!("reconnecting in {}s", backoff.as_secs());
+        on_status(RunStatus::Reconnecting { delay: backoff });
         tokio::select! {
             _ = shutdown.cancelled() => return Ok(RunExit::Shutdown),
             _ = tokio::time::sleep(backoff) => {}
@@ -230,7 +243,7 @@ async fn session(
     config: &watch::Receiver<RunnerConfig>,
     ws_url: &str,
     shutdown: &CancellationToken,
-    on_connected: &impl Fn(&str),
+    on_status: &impl Fn(RunStatus),
     connected: &mut bool,
     mcp: &McpProxy,
 ) -> anyhow::Result<SessionEnd> {
@@ -275,7 +288,7 @@ async fn session(
         }
     }
     *connected = true;
-    on_connected(&mcp_url);
+    on_status(RunStatus::Connected { mcp_url });
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<RunnerMessage>();
     let writer = tokio::spawn(async move {

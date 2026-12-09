@@ -1,0 +1,462 @@
+import { Button, CheckBox, GroupBox, LineEdit, ListView, Palette, ScrollView, TabWidget, VerticalBox } from "std-widgets.slint";
+
+export struct ProjectData {
+    name: string,
+    main-folder: string,
+    extra-folders: [string],
+}
+
+/// The state colours, shared by the status dot and the tray icon.
+component StatusDot inherits Rectangle {
+    /// 0: idle, 1: connected, 2: error, 3: connecting.
+    in property <int> kind;
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    background: kind == 1 ? #16a34a : kind == 2 ? #dc2626 : kind == 3 ? #d97706 : #9ca3af;
+}
+
+component ProjectCard inherits Rectangle {
+    in property <ProjectData> project;
+    in property <bool> renaming;
+    in property <bool> adding-folder;
+    in-out property <string> folder-input;
+    callback start-rename();
+    callback end-rename();
+    callback start-add-folder();
+    callback end-add-folder();
+    callback rename(new-name: string) -> bool;
+    callback remove();
+    callback browse-folder();
+    callback add-folder(folder: string) -> bool;
+    callback remove-folder(folder: string);
+
+    border-width: 1px;
+    border-color: Palette.border;
+    border-radius: 6px;
+    background: Palette.alternate-background;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+
+        if !root.renaming: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.project.name;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Button {
+                text: "改名";
+                clicked => { root.start-rename(); }
+            }
+            Button {
+                text: "添加文件夹";
+                clicked => { root.start-add-folder(); }
+            }
+            Button {
+                text: "删除";
+                clicked => { root.remove(); }
+            }
+        }
+        if root.renaming: HorizontalLayout {
+            spacing: 8px;
+            name-edit := LineEdit {
+                text: root.project.name;
+                accepted(text) => {
+                    if root.rename(text) {
+                        root.end-rename();
+                    }
+                }
+            }
+            Button {
+                text: "确定";
+                primary: true;
+                clicked => {
+                    if root.rename(name-edit.text) {
+                        root.end-rename();
+                    }
+                }
+            }
+            Button {
+                text: "取消";
+                clicked => { root.end-rename(); }
+            }
+        }
+
+        Text {
+            text: "主文件夹：" + root.project.main-folder;
+            overflow: elide;
+            color: Palette.foreground;
+        }
+        for folder in root.project.extra-folders: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "额外文件夹：" + folder;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Button {
+                text: "移除";
+                clicked => { root.remove-folder(folder); }
+            }
+        }
+
+        if root.adding-folder: HorizontalLayout {
+            spacing: 8px;
+            folder-edit := LineEdit {
+                placeholder-text: "额外文件夹路径（可粘贴）";
+                text <=> root.folder-input;
+                accepted(text) => {
+                    if root.add-folder(text) {
+                        root.end-add-folder();
+                    }
+                }
+            }
+            Button {
+                text: "浏览…";
+                clicked => { root.browse-folder(); }
+            }
+            Button {
+                text: "添加";
+                primary: true;
+                clicked => {
+                    if root.add-folder(folder-edit.text) {
+                        root.end-add-folder();
+                    }
+                }
+            }
+            Button {
+                text: "取消";
+                clicked => { root.end-add-folder(); }
+            }
+        }
+    }
+}
+
+export component AppTray inherits SystemTrayIcon {
+    in property <image> tray-icon;
+    in property <string> tray-tooltip;
+    in property <bool> running;
+    in property <bool> registered;
+    callback show-window();
+    callback toggle-runner();
+    callback quit();
+
+    icon: tray-icon;
+    tooltip: tray-tooltip;
+    clicked => { root.show-window(); }
+
+    Menu {
+        MenuItem {
+            title: "显示窗口";
+            activated => { root.show-window(); }
+        }
+        MenuItem {
+            title: root.running ? "停止" : "启动";
+            enabled: root.registered;
+            activated => { root.toggle-runner(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "退出";
+            activated => { root.quit(); }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Telehand Runner";
+    preferred-width: 780px;
+    preferred-height: 580px;
+    min-width: 600px;
+    min-height: 440px;
+    in property <image> window-icon;
+    icon: window-icon;
+
+    // Connection.
+    in property <string> status-text;
+    in property <int> status-kind;
+    in property <bool> running;
+    in property <bool> registered;
+    in property <string> mcp-url;
+    callback start();
+    callback stop();
+
+    // A message for the last action; cleared with its close button.
+    in-out property <string> notice;
+    in-out property <bool> notice-error;
+
+    // The runner's log, newest last; log-version changes with each new batch.
+    in property <[string]> logs;
+    in property <int> log-version;
+    property <bool> follow-log: true;
+    changed log-version => {
+        if root.follow-log && root.logs.length > 0 {
+            log-view.ensure-row-visible(root.logs.length - 1, ScrollBehavior.instant);
+        }
+    }
+
+    // Projects.
+    in property <[ProjectData]> projects;
+    in-out property <string> new-project-folder;
+    in-out property <string> extra-folder-input;
+    property <int> renaming-index: -1;
+    property <int> adding-folder-index: -1;
+    callback browse-project-folder();
+    callback browse-extra-folder();
+    callback add-project(name: string, folder: string) -> bool;
+    callback rename-project(name: string, new-name: string) -> bool;
+    callback remove-project(name: string);
+    callback add-folder(name: string, folder: string) -> bool;
+    callback remove-folder(name: string, folder: string);
+
+    // Settings.
+    in-out property <string> server-url;
+    in-out property <string> key;
+    in property <bool> registering;
+    callback register(server-url: string, key: string);
+    in-out property <bool> autostart;
+    callback autostart-toggled(enabled: bool);
+    in property <string> version-text;
+    in property <bool> update-busy;
+    in property <bool> update-available;
+    in property <string> update-text;
+    callback check-update();
+    callback apply-update();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                StatusDot { kind: root.status-kind; }
+            }
+            Text {
+                text: root.status-text;
+                font-size: 16px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Button {
+                text: root.running ? "停止" : "启动";
+                primary: !root.running;
+                enabled: root.registered;
+                clicked => {
+                    if root.running {
+                        root.stop();
+                    } else {
+                        root.start();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "MCP 地址";
+                vertical-alignment: center;
+            }
+            mcp-edit := LineEdit {
+                text: root.mcp-url;
+                read-only: true;
+                placeholder-text: "注册后显示";
+            }
+            Button {
+                text: "复制";
+                enabled: root.mcp-url != "";
+                clicked => {
+                    mcp-edit.select-all();
+                    mcp-edit.copy();
+                    mcp-edit.clear-selection();
+                    root.notice-error = false;
+                    root.notice = "已复制 MCP 地址";
+                }
+            }
+        }
+
+        if root.notice != "": Rectangle {
+            border-radius: 4px;
+            background: root.notice-error ? #dc262622 : #16a34a22;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                Text {
+                    text: root.notice;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: root.notice-error ? #dc2626 : Palette.foreground;
+                }
+                Button {
+                    text: "关闭";
+                    clicked => { root.notice = ""; }
+                }
+            }
+        }
+
+        TabWidget {
+            vertical-stretch: 1;
+
+            Tab {
+                title: "日志";
+                VerticalBox {
+                    log-view := ListView {
+                        scrolled => {
+                            root.follow-log = self.content-y <= self.visible-height - self.content-height + 4px;
+                        }
+                        for line in root.logs: Text {
+                            text: line;
+                            font-family: "Consolas";
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: "项目";
+                VerticalBox {
+                    HorizontalLayout {
+                        spacing: 8px;
+                        new-folder := LineEdit {
+                            placeholder-text: "主文件夹路径（可粘贴）";
+                            text <=> root.new-project-folder;
+                        }
+                        Button {
+                            text: "浏览…";
+                            clicked => { root.browse-project-folder(); }
+                        }
+                        new-name := LineEdit {
+                            placeholder-text: "名称（默认取文件夹名）";
+                            width: 200px;
+                        }
+                        Button {
+                            text: "添加项目";
+                            primary: true;
+                            clicked => {
+                                if root.add-project(new-name.text, new-folder.text) {
+                                    new-name.text = "";
+                                    new-folder.text = "";
+                                }
+                            }
+                        }
+                    }
+                    if root.projects.length == 0: Text {
+                        text: "还没有项目。";
+                        color: Palette.foreground;
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            for project[index] in root.projects: ProjectCard {
+                                project: project;
+                                renaming: root.renaming-index == index;
+                                adding-folder: root.adding-folder-index == index;
+                                folder-input <=> root.extra-folder-input;
+                                start-rename => { root.renaming-index = index; }
+                                end-rename => { root.renaming-index = -1; }
+                                start-add-folder => {
+                                    root.extra-folder-input = "";
+                                    root.adding-folder-index = index;
+                                }
+                                end-add-folder => { root.adding-folder-index = -1; }
+                                rename(new-name) => {
+                                    return root.rename-project(project.name, new-name);
+                                }
+                                remove => { root.remove-project(project.name); }
+                                browse-folder => { root.browse-extra-folder(); }
+                                add-folder(folder) => {
+                                    return root.add-folder(project.name, folder);
+                                }
+                                remove-folder(folder) => { root.remove-folder(project.name, folder); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: "设置";
+                ScrollView {
+                    VerticalBox {
+                        alignment: start;
+
+                        GroupBox {
+                            title: "服务器";
+                            VerticalLayout {
+                                spacing: 8px;
+                                LineEdit {
+                                    placeholder-text: "服务器地址，例如 https://telehand.example.com";
+                                    text <=> root.server-url;
+                                }
+                                LineEdit {
+                                    placeholder-text: "Key";
+                                    text <=> root.key;
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Button {
+                                        text: root.registering ? "校验中…" : "保存并连接";
+                                        primary: true;
+                                        enabled: !root.registering;
+                                        clicked => { root.register(root.server-url, root.key); }
+                                    }
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            title: "启动";
+                            CheckBox {
+                                text: "开机自动启动（登录后在托盘中运行并自动连接）";
+                                checked <=> root.autostart;
+                                toggled => { root.autostart-toggled(self.checked); }
+                            }
+                        }
+
+                        GroupBox {
+                            title: "更新";
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text { text: "当前版本：" + root.version-text; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 8px;
+                                    Button {
+                                        text: "检查更新";
+                                        enabled: !root.update-busy;
+                                        clicked => { root.check-update(); }
+                                    }
+                                    if root.update-available: Button {
+                                        text: "更新";
+                                        primary: true;
+                                        enabled: !root.update-busy;
+                                        clicked => { root.apply-update(); }
+                                    }
+                                }
+                                if root.update-text != "": Text {
+                                    text: root.update-text;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

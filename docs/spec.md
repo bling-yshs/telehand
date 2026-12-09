@@ -49,7 +49,7 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 
 25. 作为 runner 主人，我希望用 `project add <dir> [--name <name>]` 注册一个带主文件夹的 project（不传名称时用文件夹名），以便 agent 有明确的工作目录。
 26. 作为 runner 主人，我希望 project 名称唯一（文件夹名撞名时报错并提示用 `--name` 改名），以便 agent 用名称选择时不产生歧义。
-27. 作为 runner 主人，我希望用 `project folder add <name> <dir>` 给 project 添加额外文件夹，以便 agent 能写入主目录之外的指定位置（例如共享配置目录）。
+27. 作为 runner 主人，我希望用 `project folder add <name> <dir>` 给 project 添加额外文件夹，以便 agent 能写入主目录之外的指定位置（例如共享配置目录）；用 `project folder remove <name> <dir>`（别名 `rm`）移除额外文件夹（按列出的路径，或文件夹还在时的任意路径），文件夹本身保留在磁盘上。
 28. 作为 runner 主人，我希望额外文件夹只扩大可写范围、不改变相对路径基准，以便行为可预测。
 29. 作为 runner 主人，我希望用 `project list` 查看所有 project 及其文件夹。
 30. 作为 runner 主人，我希望用 `project remove <name>`（别名 `rm`）删除 project，用 `project rename <name> <new_name>` 改名。
@@ -114,6 +114,18 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 74. 作为 runner 主人，我希望 Claude Code 里配置了什么就能用什么，无需在 telehand 中再配置；修改 Claude Code 的配置后无需重启 runner，配置变了的服务器被重启、删掉的被关闭，Claude Code 改写配置中无关的部分时不影响正在运行的服务器。
 75. 作为 runner 主人，我希望服务器在第一次被用到时才启动，空闲 10 分钟后自动关闭，以便不用的 MCP 不占资源。
 
+### Windows GUI（runner 主人）
+
+76. 作为 Windows 上的 runner 主人，我希望有一个图形界面 `telehand-runner-gui.exe`（双击启动、不弹控制台），完整替代交互式菜单：注册 server、增删改 project 与额外文件夹、启动 / 停止 runner、查看并复制 MCP 地址，界面为中文。
+77. 作为 runner 主人，我希望 GUI 与命令行共用同一个配置文件，任一边修改后另一边立即可见。
+78. 作为 runner 主人，我希望 GUI 显示连接状态（未注册、已停止、连接中、已连接、重连中、被替代、key 被拒、出错）和最近 500 行日志，日志只在内存里。
+79. 作为 runner 主人，我希望关闭窗口只是缩到托盘，托盘图标按状态变色（已连接绿、出错红、其他灰），左键单击显示窗口，右键菜单可显示窗口、启动 / 停止、退出。
+80. 作为 runner 主人，我希望同一用户只运行一个 GUI，再次启动时唤出已在运行的那个的窗口。
+81. 作为 runner 主人，我希望打开 GUI 时如已注册就自动连接 server。
+82. 作为 runner 主人，我希望在 GUI 里开关开机自启：登录后不弹窗口，在托盘里自动连接。
+83. 作为 runner 主人，我希望在 GUI 里手动检查更新：有新构建时显示其分支、提交、构建时间和提交信息，确认后一键下载、替换并重启到新版本，恢复更新前 runner 的运行状态；失败时还原。
+84. 作为开发者，我希望每个 `dev/` 前缀分支构建成功后，产物自动发布到 GitHub 上一个固定的预发布 `auto-build`，GUI 从这里更新。
+
 ## Implementation Decisions
 
 ### 模块
@@ -123,7 +135,7 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 - **server**：key 存储、管理通道、runner 注册表、MCP 端点。
 - **MCP 代理模块**（runner 使用的库，深模块）：对外接口为"Claude Code 配置路径 + 工具名（`mcp_list` / `mcp_call`）与参数 → 返回内容块或错误"。内部封装配置读取与变量展开、服务器的启动 / 连接 / 空闲关闭 / 重建、结果到文字的转换。MCP client 的依赖只进入这个模块。
 - **runner**：本地配置与 CLI、连接管理（重连、被替代/被移除时退出）、请求分发到文件工具模块或 MCP 代理模块。
-- 两个独立二进制（server、runner）放在同一个 Rust workspace 中，runner 不携带 server 的 HTTP/MCP 依赖。
+- 独立二进制（server、runner，以及 Windows 上的 runner GUI）放在同一个 Rust workspace 中，runner 不携带 server 的 HTTP/MCP 依赖。
 
 ### server 状态与 key
 
@@ -176,8 +188,18 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
 ### CLI
 
 - server：在终端里不带子命令运行时进入交互式菜单（启动、创建 / 查看 / 删除 key；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`serve`（监听地址、数据目录）、`key create [--name]`（别名 `new`、`add`）、`key list`、`key remove <key>`（别名 `rm`）。
-- runner：在终端里不带子命令运行时进入交互式菜单（注册、运行、把当前文件夹添加为项目（当前文件夹已是某个项目的主文件夹时不显示）、项目管理；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`register <server_url> <key>`、`run`、`project add <dir> [--name <name>]`、`project folder add <name> <dir>`、`project list`、`project rename <name> <new_name>`、`project remove <name>`（别名 `rm`）。
+- runner：在终端里不带子命令运行时进入交互式菜单（注册、运行、把当前文件夹添加为项目（当前文件夹已是某个项目的主文件夹时不显示）、项目管理；Esc 返回上一级，Ctrl-C 退出），菜单与子命令调用同一套逻辑；不在终端里时打印帮助。子命令：`register <server_url> <key>`、`run`、`project add <dir> [--name <name>]`、`project folder add <name> <dir>`、`project folder remove <name> <dir>`（别名 `rm`）、`project list`、`project rename <name> <new_name>`、`project remove <name>`（别名 `rm`）。
 - MCP 地址由注册时的 server_url 拼接 `/mcp/<key>` 得到。
+
+### Windows GUI
+
+- 独立 crate `runner-gui`（二进制 `telehand-runner-gui`），只支持 Windows：用 Slint 做界面（含 Slint 自带的系统托盘 `SystemTrayIcon`），复用 runner 库运行连接；`windows_subsystem = "windows"`，不弹控制台。runner 库的 `run` 通过回调报告连接状态（连接中 / 已连接及 MCP 地址 / 几秒后重连），GUI 与 CLI 共用。
+- 参数：`--minimized` 启动到托盘（开机自启用）；`--updated` 由更新流程传给新版本，新版本等旧进程退出后再启动；`--no-run` 启动时不连接。
+- 单实例：命名事件 `Local\TelehandRunnerGui`；后启动的实例设置该事件后退出，先启动的实例收到后显示窗口。
+- 开机自启：当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TelehandRunnerGui`，值为 `"<exe>" --minimized`；每次启动若已开启而路径不同（exe 被移动）则改写。
+- 配置文件的变化（包括命令行的修改）每秒按修改时间检查一次，刷新 project 列表与注册状态。
+- 图标只有一份 SVG（`assets/icon.svg`），构建时渲染出 exe 图标、窗口图标和三种状态的托盘图标。
+- 更新：CI 构建时把 `GITHUB_SHA`、`GITHUB_REF_NAME` 编进 exe（本地构建没有，显示为开发版）。`dev/**` 分支在全部检查与构建通过后，把 `telehand-runner`（Linux）、`telehand-runner.exe`、`telehand-runner-gui.exe` 覆盖上传到预发布 `auto-build`（tag 移到该提交），最后上传 `build-info.json`（提交、分支、构建时间、提交信息、GUI exe 的 SHA-256）；多个分支同时构建时，最后完成的为准。GUI 只在用户点击时检查：`build-info.json` 的提交与自己不同即为有更新。更新只替换 GUI 自己：下载到 exe 旁的 `.exe.new` 并校验 SHA-256 → 停止 runner → 正在运行的 exe 改名为 `.exe.old`（Windows 允许）→ 新文件改名到原位 → 以 `--updated` 启动新版本（更新前 runner 未运行则加 `--no-run`）并退出；任一步失败则还原并恢复 runner。新版本启动后删除 `.exe.old`。
 
 ## Testing Decisions
 
@@ -186,7 +208,7 @@ runner 上可以注册多个 **project**：每个 project 有一个必填的主�
   1. **MCP 接缝（主）**：同一测试进程内启动 server（临时数据目录、随机端口）和 runner，用 MCP 客户端经 `/mcp/<key>` 发起真实调用。测试客户端使用无状态的 MCP 2026-07-28 协议（与 Claude Code 一致）。覆盖：漏填或填错 `project` 时文件工具报错并列出可用 project；需要 project 的工具 schema 都有必填 `project`；相对/绝对路径 read；范围外 read 成功、范围外 write/edit 被拒、软链逃逸被拒；edit 多处替换与模糊匹配的端到端效果；读取 png 得到 image 内容；runner 断开后所有工具立即 "runner offline"；同 key 第二个 runner 接入后旧 runner 收到"已被替代"；`key rm` 后 runner 收到"已移除"且 MCP 返回 404；server 运行中经管理通道创建的 key 立即可用且不被延迟写覆盖；同一 MCP 地址的两个客户端交替操作不同 project 互不影响；MCP 代理（用测试专用的 stdio MCP 服务器二进制）：`mcp_list` 两级列出且不列 project 作用域与自身地址、`mcp_call` 的文字 / 占位 / structuredContent / isError、字符串形式的 arguments、未知服务器或工具的错误、配置无关改动不重启而配置变化重启、启动失败时附带 stderr。
   2. **文件工具模块接缝（补充）**：针对 pi 语义中组合数量大的细节，直接调用文件工具模块的公开接口：截断边界（行数/字节先到、单行超 50KB、limit 提前停止）、offset 越界、CRLF/BOM 保留、模糊匹配各类归一、唯一性/重叠/空文本/无变化错误文案、宽松参数解析、路径规范化、写范围判断（含软链、`..`、新文件祖先目录）。
 - **Prior art**：仓库目前为空，无既有测试；以 pi 源码中的行为与错误文案作为期望值来源。
-- **执行环境**：本地无 Rust 环境，所有测试在 GitHub Actions 上运行，push 到 `dev/` 前缀分支时触发（clippy、全部测试；不检查格式）。
+- **执行环境**：本地无 Rust 环境，所有测试在 GitHub Actions 上运行，push 到 `dev/` 前缀分支时触发（clippy、全部测试；不检查格式）。Windows GUI 只在 Windows 上编译：Linux 上的检查用 `--exclude telehand-runner-gui` 跳过它，Windows 构建 job 单独对它跑 clippy。GUI 没有自动化测试。
 
 ## Out of Scope
 

@@ -22,8 +22,9 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           components: clippy
+      # The GUI is Windows only; the Windows job checks it.
       - name: 运行 Clippy 检查 (Run Clippy)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude telehand-runner-gui --all-targets -- -D warnings
       # The grep and find tools run ripgrep and fd; Ubuntu names fd `fdfind`.
       - name: 安装 ripgrep 和 fd (Install ripgrep and fd)
         run: |
@@ -32,7 +33,7 @@ jobs:
           sudo ln -sf "$(command -v fdfind)" /usr/local/bin/fd
       - name: 运行测试 (Run Tests)
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --exclude telehand-runner-gui --no-fail-fast
 
   # Builds below run only after clippy and the tests pass.
   server-image:
@@ -107,17 +108,89 @@ jobs:
     steps:
       - name: 检出代码 (Checkout)
         uses: actions/checkout@v7
-      # Warnings are already denied by the check job; don't fail the build on them.
+      # Warnings are denied by the Clippy steps; don't fail the build on them.
       - name: 安装 Rust 工具链 (Install Rust Toolchain)
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          components: clippy
           build-warnings: warn
+      # The check job leaves the Windows-only GUI out.
+      - name: 运行 GUI 的 Clippy 检查 (Run Clippy on the GUI)
+        run: cargo clippy -p telehand-runner-gui --all-targets -- -D warnings
       - name: 运行 build 构建 (Run Cargo Build)
-        run: cargo build --release -p telehand-runner
+        run: cargo build --release -p telehand-runner -p telehand-runner-gui
       # archive: false uploads the bare exe instead of a zip; the artifact is
       # named after the file.
-      - name: 上传构建产物 (Upload Build Artifacts)
+      - name: 上传命令行构建产物 (Upload CLI Build Artifacts)
         uses: actions/upload-artifact@v7
         with:
           path: target/release/telehand-runner.exe
           archive: false
+      - name: 上传 GUI 构建产物 (Upload GUI Build Artifacts)
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/release/telehand-runner-gui.exe
+          archive: false
+
+  # Every successful dev/** build replaces the files of the auto-build
+  # prerelease, which the GUI updates from: the last build to finish wins.
+  auto-build:
+    name: 🚀 发布自动构建 (Publish Auto Build)
+    needs: [linux-runner, windows-runner]
+    if: ${{ startsWith(github.ref, 'refs/heads/dev/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: auto-build
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 检出代码 (Checkout)
+        uses: actions/checkout@v7
+      - name: 下载 Linux 构建产物 (Download Linux Build Artifacts)
+        uses: actions/download-artifact@v8
+        with:
+          name: telehand-runner
+          path: dist
+      - name: 下载命令行构建产物 (Download CLI Build Artifacts)
+        uses: actions/download-artifact@v8
+        with:
+          name: telehand-runner.exe
+          path: dist
+      - name: 下载 GUI 构建产物 (Download GUI Build Artifacts)
+        uses: actions/download-artifact@v8
+        with:
+          name: telehand-runner-gui.exe
+          path: dist
+      # The GUI reads build-info.json to tell whether a build is new, and
+      # checks the downloaded exe against gui_sha256.
+      - name: 生成构建信息 (Write Build Info)
+        run: |
+          jq -n \
+            --arg sha "$GITHUB_SHA" \
+            --arg branch "$GITHUB_REF_NAME" \
+            --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg message "$(git log -1 --format=%B)" \
+            --arg gui_sha256 "$(sha256sum dist/telehand-runner-gui.exe | cut -d' ' -f1)" \
+            '{sha: $sha, branch: $branch, time: $time, message: $message, gui_sha256: $gui_sha256}' \
+            > dist/build-info.json
+          cat dist/build-info.json
+      # build-info.json goes up last, so it never names an exe not yet uploaded.
+      - name: 发布到 auto-build (Publish to auto-build)
+        run: |
+          notes="最新一次 dev 分支构建，GUI 的“检查更新”从这里下载。
+
+          - 分支：$GITHUB_REF_NAME
+          - 提交：$GITHUB_SHA
+          - 提交信息：$(git log -1 --format=%s)"
+          if gh release view auto-build > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/auto-build" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit auto-build --prerelease --title auto-build --notes "$notes"
+          else
+            gh release create auto-build --target "$GITHUB_SHA" --prerelease --title auto-build --notes "$notes"
+          fi
+          gh release upload auto-build dist/telehand-runner dist/telehand-runner.exe dist/telehand-runner-gui.exe --clobber
+          gh release upload auto-build dist/build-info.json --clobber

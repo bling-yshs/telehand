@@ -131,6 +131,7 @@ enum ProjectChoice {
     List,
     Add,
     AddFolder,
+    RemoveFolder,
     Rename,
     Remove,
     Back,
@@ -142,6 +143,7 @@ impl fmt::Display for ProjectChoice {
             Self::List => "List projects",
             Self::Add => "Add a project",
             Self::AddFolder => "Add a folder to a project",
+            Self::RemoveFolder => "Remove a folder from a project",
             Self::Rename => "Rename a project",
             Self::Remove => "Remove a project",
             Self::Back => "Back",
@@ -157,6 +159,7 @@ fn projects_menu(path: &Path) -> anyhow::Result<()> {
             ProjectChoice::List,
             ProjectChoice::Add,
             ProjectChoice::AddFolder,
+            ProjectChoice::RemoveFolder,
             ProjectChoice::Rename,
             ProjectChoice::Remove,
             ProjectChoice::Back,
@@ -174,6 +177,7 @@ fn projects_menu(path: &Path) -> anyhow::Result<()> {
             }
             Some(ProjectChoice::Add) => add_project(&mut config, path),
             Some(ProjectChoice::AddFolder) => add_folder(&mut config, path),
+            Some(ProjectChoice::RemoveFolder) => remove_folder(&mut config, path),
             Some(ProjectChoice::Rename) => rename_project(&mut config, path),
             Some(ProjectChoice::Remove) => remove_project(&mut config, path),
             Some(ProjectChoice::Back) | None => return Ok(()),
@@ -200,6 +204,34 @@ fn add_folder(config: &mut RunnerConfig, path: &Path) -> anyhow::Result<()> {
         return Ok(());
     };
     crate::add_folder(config, path, &name, Path::new(&dir))
+}
+
+fn remove_folder(config: &mut RunnerConfig, path: &Path) -> anyhow::Result<()> {
+    if config.projects.iter().all(|p| p.extra_folders.is_empty()) {
+        println!("No project has extra folders.");
+        return Ok(());
+    }
+    let choices = config
+        .projects
+        .iter()
+        .filter(|p| !p.extra_folders.is_empty())
+        .map(ProjectItem)
+        .collect();
+    let project = Select::new("Remove a folder from which project?", choices)
+        .with_help_message("↑↓ to move, Enter to choose, type to filter, Esc to go back")
+        .prompt();
+    let Some(project) = answer(project)? else {
+        return Ok(());
+    };
+    let name = project.0.name.clone();
+    let folders = project.0.extra_folders.clone();
+    let folder = Select::new("Remove which folder? It stays on disk.", folders)
+        .with_help_message("↑↓ to move, Enter to choose, Esc to go back")
+        .prompt();
+    let Some(folder) = answer(folder)? else {
+        return Ok(());
+    };
+    crate::remove_folder(config, path, &name, &folder)
 }
 
 fn rename_project(config: &mut RunnerConfig, path: &Path) -> anyhow::Result<()> {

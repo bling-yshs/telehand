@@ -111,6 +111,26 @@ impl RunnerConfig {
         Ok(project)
     }
 
+    /// Remove an extra folder from a project. `folder` is the folder as
+    /// listed, or while it exists any path to it. Returns the removed folder.
+    pub fn remove_folder(&mut self, name: &str, folder: &str) -> anyhow::Result<String> {
+        let Some(project) = self.projects.iter_mut().find(|p| p.name == name) else {
+            bail!("project '{name}' does not exist");
+        };
+        let index = project
+            .extra_folders
+            .iter()
+            .position(|f| f == folder)
+            .or_else(|| {
+                let folder = canonical_dir(Path::new(folder)).ok()?;
+                project.extra_folders.iter().position(|f| *f == folder)
+            });
+        let Some(index) = index else {
+            bail!("{folder} is not an extra folder of project '{name}'");
+        };
+        Ok(project.extra_folders.remove(index))
+    }
+
     pub fn remove_project(&mut self, name: &str) -> anyhow::Result<ProjectInfo> {
         let Some(index) = self.projects.iter().position(|p| p.name == name) else {
             bail!("project '{name}' does not exist");
@@ -190,6 +210,21 @@ mod tests {
         assert!(config.add_folder("demo", &extra).is_err());
         assert!(config.add_folder("demo", &main).is_err());
         assert!(config.add_folder("nope", &extra).is_err());
+
+        // As listed, or by any path to it while it exists.
+        let listed = canonical_dir(&extra).unwrap();
+        assert_eq!(config.remove_folder("demo", &listed).unwrap(), listed);
+        assert!(config.project("demo").unwrap().extra_folders.is_empty());
+        assert!(config.remove_folder("demo", &listed).is_err());
+        config.add_folder("demo", &extra).unwrap();
+        let other_path = extra.join("..").join("extra");
+        assert_eq!(
+            config
+                .remove_folder("demo", &other_path.to_string_lossy())
+                .unwrap(),
+            listed
+        );
+        assert!(config.remove_folder("nope", &listed).is_err());
 
         assert_eq!(config.remove_project("demo").unwrap().name, "demo");
         assert!(config.projects.is_empty());
