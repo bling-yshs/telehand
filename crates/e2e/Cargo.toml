@@ -1,0 +1,27 @@
+[package]
+name = "telehand-e2e"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# End-to-end tests: server + runner in one process, driven by a real MCP client.
+
+# A stdio MCP server for the MCP proxy tests.
+[[bin]]
+name = "telehand-fake-mcp"
+path = "src/bin/fake_mcp.rs"
+
+[dependencies]
+telehand-proto.workspace = true
+telehand-server.workspace = true
+telehand-runner.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+image.workspace = true
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "server", "transport-io"] }
+reqwest = { version = "0.13", default-features = false }
+rustls.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
